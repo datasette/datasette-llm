@@ -1,5 +1,6 @@
 """OpenTelemetry for datasette-llm: a span per prompt()/chain(), API-only."""
 
+import asyncio
 from contextlib import contextmanager
 import contextvars
 from importlib.metadata import PackageNotFoundError, version
@@ -54,6 +55,12 @@ def prompt_span(kind, purpose, model_id, actor):
     except GeneratorExit:
         # The consumer stopped iterating a chain early: not an error
         span.set_attribute(OUTCOME, "abandoned")
+        raise
+    except asyncio.CancelledError:
+        # The task was cancelled (a client disconnect, a timeout, or asyncio
+        # shutting down with the chain unfinished): not an error of its own,
+        # but distinct from a call that finished
+        span.set_attribute(OUTCOME, "cancelled")
         raise
     except _NOT_ERRORS:
         raise
