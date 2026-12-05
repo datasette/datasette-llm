@@ -139,12 +139,23 @@ class ModelLookup:
         return [model for model in models if model.model_id not in blocked]
 
     def sort(self, models):
+        """
+        The default first, then configured `models` lists in config order,
+        then the remaining configured endpoints in config order, then the
+        remaining installed LLM models, most recently registered first.
+
+        LLM plugins tend to register their newest models last, so this puts
+        the newest OpenAI models ahead of older ones until LLM has release
+        dates to sort by.
+        """
         default = self.purpose_config.get("model") or self.config.get("default_model")
         default_id = self.ref_id(default) if default else self.llm_default_id()
         ids = [default_id]
         ids.extend(self.ref_id(ref) for ref in self.purpose_config.get("models") or [])
         ids.extend(self.ref_id(ref) for ref in self.config.get("models") or [])
-        ids.extend(model.model_id for model in models)
+        remaining = [model.model_id for model in models]
+        ids.extend(i for i in remaining if i in self.endpoint_ids)
+        ids.extend(i for i in reversed(remaining) if i not in self.endpoint_ids)
         by_id = {model.model_id: model for model in models}
         result = []
         for model_id in ids:

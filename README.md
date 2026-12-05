@@ -356,6 +356,13 @@ async def models(
 
 Get available models, filtered by configuration, API key availability, and hooks. Returns a list of model objects.
 
+The list is ordered for use in a model picker:
+
+1. The default model for the purpose (or the global default).
+2. Models from the purpose's `models` list, then the global `models` list, in configuration order.
+3. Any other configured endpoints, in configuration order.
+4. Every other installed LLM model, most recently registered first. LLM plugins usually register their newest models last, so this lists the newest OpenAI models ahead of older ones. Models added through LLM's `extra-openai-models.yaml` are registered after the built-in OpenAI models, so they come before them.
+
 Parameters:
 
 - **`actor`** (`Optional[dict]`): The Datasette actor dictionary. When provided, the `llm_filter_models` hook can use this to return only models the actor is allowed to use — for example, restricting anonymous users to cheaper models, or looking up per-user model allowlists in a database. Auditing plugins can also use this to log which actors are querying model availability.

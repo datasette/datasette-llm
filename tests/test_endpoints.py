@@ -669,3 +669,25 @@ async def test_responses_server_side_tool(httpx2_mock):
     )
     await response.text()
     assert json.loads(httpx2_mock.get_requests()[0].content)["tools"] == [spec]
+
+
+@pytest.mark.asyncio
+async def test_installed_models_listed_most_recently_registered_first():
+    # LLM's OpenAI plugin registers models oldest first, so reversing puts
+    # the newest OpenAI models at the top of pickers
+    client = make_llm(require_keys=False, default_model="echo")
+    registered = list({m.model_id: m for m in llm.get_async_model_aliases().values()})
+    ids = [m.model_id for m in await client.models()]
+    assert ids == ["echo"] + [i for i in reversed(registered) if i != "echo"]
+    assert ids.index("gpt-5.4") < ids.index("gpt-5") < ids.index("gpt-4o")
+
+
+@pytest.mark.asyncio
+async def test_configured_endpoints_listed_before_installed_models():
+    client = make_llm(
+        require_keys=False,
+        default_model="echo",
+        endpoints=[endpoint("first"), endpoint("second")],
+    )
+    ids = [m.model_id for m in await client.models()]
+    assert ids[:3] == ["echo", "first", "second"]
