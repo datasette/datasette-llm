@@ -82,6 +82,16 @@ class ModelNotFoundError(Exception):
 
 
 @hookimpl
+def register_commands(cli):
+    # Expose the LLM CLI as "datasette llm", so "datasette llm keys set openai"
+    # and "datasette llm install llm-anthropic" act on the environment Datasette
+    # runs in - even when the llm command itself is not on the PATH.
+    from llm.cli import cli as llm_cli
+
+    cli.add_command(llm_cli, name="llm")
+
+
+@hookimpl
 def register_secrets(datasette):
     """Register API key secrets for all installed LLM models and config overrides."""
     secrets = []
