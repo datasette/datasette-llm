@@ -1,6 +1,6 @@
 [project]
 name = "datasette-llm"
-version = "0.1a8"
+version = "0.1a11"
 description = "LLM integration for Datasette"
 readme = "README.md"
 authors = [{name = "Simon Willison"}]
@@ -8,10 +8,10 @@ license = "Apache-2.0"
 classifiers=[
     "Framework :: Datasette"
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "datasette>=1.0a23",
-    "llm>=0.32a1",
+    "llm>=0.37.1",
     "datasette-secrets",
     "opentelemetry-api>=1.37",
 ]
@@ -22,6 +22,7 @@ dev = [
     "pytest-asyncio",
     "llm-echo>=0.5a0",
     "opentelemetry-sdk>=1.37",
+    "httpx2-pytest>=2",
 ]
 
 [build-system]

@@ -31,6 +31,8 @@ def llm_filter_models(datasette, models, actor, purpose):
     model access based on actor permissions, purpose, or other criteria.
     Can return a coroutine for async filtering.
 
+    All hooks receive the same initial list after API key filtering. Returned lists are intersected by model ID, so hooks can only narrow availability.
+
     Args:
         datasette: The Datasette instance
         models: List of model objects from llm library
@@ -76,7 +78,9 @@ def llm_prompt_context(datasette, model_id, prompt, purpose, actor):
     Args:
         datasette: The Datasette instance
         model_id: The ID of the model being used (e.g., "gpt-5.4-mini", "echo")
-        prompt: The prompt text being sent
+        prompt: The prompt text being sent. If the caller passed messages=
+                with no prompt text this is the text of the final message,
+                provided that is a user message - otherwise None
         purpose: Optional string identifying what this prompt is for
                  (e.g., "enrichments", "sql-assistant")
         actor: Optional actor dict identifying who is making the request

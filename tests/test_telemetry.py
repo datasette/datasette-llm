@@ -234,3 +234,97 @@ async def test_token_usage_histogram_prompt(token_points, conversation):
     await (await target.prompt("Hello")).text()
     counts = {p.attributes["gen_ai.token.type"]: p.count for p in token_points()}
     assert counts == {"input": 1, "output": 1}
+
+
+@contextmanager
+def blocking_hook(entered):
+    "A prompt hook that signals entered and then waits until cancelled."
+
+    class Plugin:
+        __name__ = "test_telemetry_blocking_hook"
+
+        @hookimpl
+        def llm_prompt_context(self, datasette, model_id, prompt, purpose):
+            @asynccontextmanager
+            async def ctx(result):
+                entered.set()
+                await asyncio.Event().wait()
+                yield
+
+            return ctx
+
+    plugin = Plugin()
+    pm.register(plugin)
+    try:
+        yield
+    finally:
+        pm.unregister(plugin)
+
+
+async def cancel_when(task, event):
+    await asyncio.wait_for(event.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["prompt", "chain"])
+async def test_cancelled_in_hook(exporter, kind):
+    # e.g. a client disconnecting while a hook is still running
+    model = await LLM(Datasette(memory=True)).model("echo", purpose="agent")
+    entered = asyncio.Event()
+
+    async def run():
+        if kind == "prompt":
+            await model.prompt("Hello")
+        else:
+            async for response in model.chain("Hello").responses():
+                pass
+
+    with blocking_hook(entered):
+        await cancel_when(asyncio.create_task(run()), entered)
+
+    (span,) = spans(exporter)
+    assert span.attributes["datasette_llm.outcome"] == "cancelled"
+    assert "error.type" not in span.attributes
+    assert span.status.status_code == StatusCode.UNSET
+
+
+@pytest.mark.asyncio
+async def test_chain_cancelled_during_tool_call(exporter):
+    model = await LLM(Datasette(memory=True)).model("echo")
+    entered = asyncio.Event()
+
+    async def slow(input: str) -> str:
+        entered.set()
+        await asyncio.Event().wait()
+        return input
+
+    prompt = json.dumps(
+        {"tool_calls": [{"name": "slow", "arguments": {"input": "x"}}], "prompt": "hi"}
+    )
+
+    async def run():
+        async for response in model.chain(prompt, tools=[slow]).responses():
+            await response.text()
+
+    await cancel_when(asyncio.create_task(run()), entered)
+    (span,) = spans(exporter)
+    assert span.attributes["datasette_llm.outcome"] == "cancelled"
+    assert span.status.status_code == StatusCode.UNSET
+
+
+@pytest.mark.asyncio
+async def test_chain_cancelled_while_suspended(exporter):
+    # What asyncio does at shutdown to a chain the caller left mid-iteration:
+    # CancelledError is thrown in at the generator's yield
+    model = await LLM(Datasette(memory=True)).model("echo")
+    gen = model.chain(TOOL_PROMPT, tools=[example]).responses()
+    async for response in gen:
+        break
+    with pytest.raises(asyncio.CancelledError):
+        await gen.athrow(asyncio.CancelledError())
+    (span,) = spans(exporter)
+    assert span.attributes["datasette_llm.outcome"] == "cancelled"
+    assert span.status.status_code == StatusCode.UNSET
