@@ -567,10 +567,10 @@ Each `prompt()` and `chain()` call emits one `datasette_llm.prompt` span (scope 
 - `datasette_llm.purpose`: the purpose passed to `llm.model()`, or `"none"`
 - `gen_ai.request.model`: the model ID
 - `datasette_llm.actor.present`: whether an actor was attached (never the actor itself)
-- `error.type`: the exception class name, if the call failed (`llm.PauseChain` is not an error)
+- `error.type`: the fully-qualified exception class name, such as `llm.errors.ModelError` (or just `ValueError` for built-in exceptions), if the call failed. `llm.PauseChain` is not an error
 - `datasette_llm.outcome`: `"abandoned"` or `"cancelled"` if the call did not finish, as described above; absent otherwise
 
-No prompt or response text, actor details or error messages are recorded. This plugin depends only on `opentelemetry-api`, so the span is a no-op until an OpenTelemetry SDK and tracer provider are configured. Versions of `llm` that include OpenTelemetry support add their own `chat` and `execute_tool` spans as children of this one.
+No prompt or response text, actor details or error messages are recorded. This plugin depends only on `opentelemetry-api`, so the span is a no-op until an OpenTelemetry SDK and tracer provider are configured. Spans that other code starts while it is current nest under it: for a chain that includes Datasette's own `db.query` spans for SQL run by tools during the chain.
 
 ## Related Plugins
 

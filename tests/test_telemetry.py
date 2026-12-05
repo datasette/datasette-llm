@@ -152,8 +152,15 @@ async def test_no_sdk_attaches_nothing(exporter, monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["prompt", "chain"])
-@pytest.mark.parametrize("exception", [ValueError, llm.PauseChain])
-async def test_hook_exception(exporter, kind, exception):
+@pytest.mark.parametrize(
+    "exception,error_type",
+    [
+        (ValueError, "ValueError"),
+        (llm.ModelError, "llm.errors.ModelError"),
+        (llm.PauseChain, None),
+    ],
+)
+async def test_hook_exception(exporter, kind, exception, error_type):
     def boom():
         raise exception("secret message")
 
@@ -167,8 +174,9 @@ async def test_hook_exception(exporter, kind, exception):
 
     (span,) = spans(exporter)
     assert not span.events and not span.status.description
-    if exception is ValueError:
-        assert span.attributes["error.type"] == "ValueError"
+    if error_type:
+        # Fully-qualified class name, except for builtins
+        assert span.attributes["error.type"] == error_type
         assert span.status.status_code == StatusCode.ERROR
     else:
         # PauseChain suspends a turn; it is not an error

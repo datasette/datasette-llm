@@ -24,10 +24,16 @@ GEN_AI_REQUEST_MODEL = "gen_ai.request.model"
 ERROR_TYPE = "error.type"
 OUTCOME = "datasette_llm.outcome"
 NO_PURPOSE = "none"
-# llm.PauseChain (llm>=0.32a3) suspends a turn: an outcome, not an error
-_NOT_ERRORS = getattr(llm_library, "PauseChain", ())
 # Tells exit in our own Context apart from an abandoned chain's finalizer
 _owner = contextvars.ContextVar("datasette_llm_prompt_span")
+
+
+def _error_type(ex):
+    "Fully-qualified exception class name, as the semantic conventions ask"
+    cls = type(ex)
+    if cls.__module__ == "builtins":
+        return cls.__qualname__
+    return f"{cls.__module__}.{cls.__qualname__}"
 
 
 @contextmanager
@@ -62,10 +68,11 @@ def prompt_span(kind, purpose, model_id, actor):
         # but distinct from a call that finished
         span.set_attribute(OUTCOME, "cancelled")
         raise
-    except _NOT_ERRORS:
+    except llm_library.PauseChain:
+        # Suspends a turn: an outcome, not an error
         raise
     except Exception as ex:
-        span.set_attribute(ERROR_TYPE, type(ex).__qualname__)
+        span.set_attribute(ERROR_TYPE, _error_type(ex))
         span.set_status(Status(StatusCode.ERROR))
         raise
     finally:
