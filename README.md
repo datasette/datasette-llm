@@ -570,7 +570,11 @@ Each `prompt()` and `chain()` call emits one `datasette_llm.prompt` span (scope 
 - `error.type`: the fully-qualified exception class name, such as `llm.errors.ModelError` (or just `ValueError` for built-in exceptions), if the call failed. `llm.PauseChain` is not an error
 - `datasette_llm.outcome`: `"abandoned"` or `"cancelled"` if the call did not finish, as described above; absent otherwise
 
-No prompt or response text, actor details or error messages are recorded. This plugin depends only on `opentelemetry-api`, so the span is a no-op until an OpenTelemetry SDK and tracer provider are configured. Spans that other code starts while it is current nest under it: for a chain that includes Datasette's own `db.query` spans for SQL run by tools during the chain.
+A `datasette_llm.token.usage` histogram (unit `{token}`) records each completed response's reported input and output tokens, with attributes `datasette_llm.purpose`, `gen_ai.request.model` and `gen_ai.token.type` (`input` or `output`). Because the purpose becomes a metric attribute, purposes should be fixed identifiers such as `"agent"`, never per-user or per-request values.
+
+The counts are the `input_tokens` and `output_tokens` that each model's LLM plugin reports, and providers count prompt caching differently. OpenAI and Gemini models include cached input tokens in the input count, while Claude models (via `llm-anthropic`) leave out cache reads and writes. Cached tokens are not recorded separately, so the input count is not a reliable measure of cost for workloads that hit the prompt cache, such as long tool-calling chains.
+
+No prompt or response text, actor details or error messages are recorded. This plugin depends only on `opentelemetry-api`, so the span and histogram are no-ops until an OpenTelemetry SDK and providers are configured. Spans that other code starts while the span is current nest under it: for a chain that includes Datasette's own `db.query` spans for SQL run by tools during the chain.
 
 ## Related Plugins
 
