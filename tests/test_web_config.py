@@ -44,7 +44,7 @@ async def test_requires_permission():
     assert (await ds.client.post("/-/llm", cookies=cookies)).status_code == 403
     response = await ds.client.get("/-/llm", cookies=root_cookies(ds))
     assert response.status_code == 200
-    assert "LLM models" in response.text
+    assert "Manage LLMs" in response.text
 
 
 @pytest.mark.asyncio

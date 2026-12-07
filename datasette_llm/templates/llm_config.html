@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}LLM models{% endblock %}
+{% block title %}Manage LLMs{% endblock %}
 
 {% macro model_option(entry, selected) %}
     <option value="{{ entry.model_id }}"{% if entry.model_id == selected %} selected{% endif %} data-flag="{% if entry.key_status == 'missing' %}no key{% elif not entry.installed %}not installed{% endif %}">{{ entry.model_id }}{% if entry.key_status == "missing" %} (no API key){% endif %}</option>
@@ -195,7 +195,7 @@ dialog.llm-picker-fallback .modal-btn-primary { background: #1a56db; border-colo
 
 {% block content %}
 <div class="llm-config">
-<h1>LLM models</h1>
+<h1>Manage LLMs</h1>
 
 <p class="page-intro">Choose which models Datasette plugins can use.{% if yaml_locks_settings %} Settings marked "set in datasette.yaml" can only be changed in that file.{% endif %}</p>
 

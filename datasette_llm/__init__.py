@@ -187,7 +187,7 @@ def register_routes():
 def menu_links(datasette, actor):
     async def inner():
         if await datasette.allowed(action=MANAGE_ACTION, actor=actor):
-            return [{"href": datasette.urls.path("/-/llm"), "label": "LLM models"}]
+            return [{"href": datasette.urls.path("/-/llm"), "label": "Manage LLMs"}]
 
     return inner
 
