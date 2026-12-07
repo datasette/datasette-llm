@@ -164,7 +164,10 @@ async def test_chain_abandoned(exporter, caplog, close):
 @pytest.mark.asyncio
 async def test_hook_leaked_context_does_not_reach_caller(exporter):
     leaked = trace.get_tracer("test").start_span("leaked")
-    attach = lambda: context.attach(trace.set_span_in_context(leaked))
+
+    def attach():
+        return context.attach(trace.set_span_in_context(leaked))
+
     model = await LLM(Datasette(memory=True)).model("echo")
     with prompt_hook(attach):
         await model.prompt("Hello")
