@@ -3,6 +3,7 @@
 ## Unreleased
 
 - New `datasette llm` command runs the LLM command-line tool inside Datasette's environment, so `datasette llm keys set openai` works even when `llm` is not on the path.
+- Users with the new `manage-llm-models` permission can choose the default model for each purpose, and which models are allowed or blocked, at `/-/llm`. Settings in `datasette.yaml` take priority. Changes are stored in Datasette's internal database, and the page shows a history of who changed what. API keys, endpoints and options can still only be set in `datasette.yaml`.
 - Model-reference dictionaries can define OpenAI-compatible Chat Completions or Responses endpoints with tool support. Use `endpoints` to register additional models without enabling an allowlist; dictionaries also work in defaults, model lists, `model()` and `group()`.
 - An explicitly named `key` is resolved through datasette-secrets and then the same stored LLM key alias. Endpoint credentials remain isolated, including when LLM routes a Responses request to Chat Completions.
 - Model lookup takes one async model/alias snapshot per call and precomputes configured key and option overrides. Registry work no longer grows with installed models multiplied by configuration entries. Snapshots are local to each call so plugin and alias changes remain visible.
