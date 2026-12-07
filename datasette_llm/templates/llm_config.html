@@ -1,0 +1,968 @@
+{% extends "base.html" %}
+
+{% block title %}LLM models{% endblock %}
+
+{% macro model_option(entry, selected) %}
+    <option value="{{ entry.model_id }}"{% if entry.model_id == selected %} selected{% endif %} data-flag="{% if entry.key_status == 'missing' %}no key{% elif not entry.installed %}not installed{% endif %}">{{ entry.model_id }}{% if entry.key_status == "missing" %} (no API key){% endif %}</option>
+{% endmacro %}
+
+{# Models listed in "first" come first, then a line, then every other model.
+   The JavaScript below rebuilds menus marked data-first-chosen the same way
+   when the chosen models change. #}
+{% macro model_options(selected="", first=[]) %}
+  {% for model_id in first %}{% if catalog.get(model_id) %}{{ model_option(catalog[model_id], selected) }}{% endif %}{% endfor %}
+  {% if first %}<hr>{% endif %}
+  {% for group, entries in groups.items() %}
+  {% set rest = entries|rejectattr("model_id", "in", first)|list %}
+  {% if rest %}
+  <optgroup label="{{ group }}">
+    {% for entry in rest %}{{ model_option(entry, selected) }}{% endfor %}
+  </optgroup>
+  {% endif %}
+  {% endfor %}
+{% endmacro %}
+
+{% macro chip(name, model_id, locked) %}
+  {% set entry = catalog.get(model_id) %}
+  <li class="chip" data-model="{{ model_id }}"{% if locked %} title="Set in datasette.yaml"{% endif %}>
+    <span class="chip-label">{{ model_id }}</span>
+    {% if entry and entry.key_status == "missing" %}<span class="chip-flag">no key</span>{% endif %}
+    {% if entry and not entry.installed %}<span class="chip-flag">not installed</span>{% endif %}
+    {% if not locked %}
+    <input type="hidden" name="{{ name }}" value="{{ model_id }}">
+    <button type="button" class="chip-remove" aria-label="Remove {{ model_id }}">&times;</button>
+    {% endif %}
+  </li>
+{% endmacro %}
+
+{% macro chip_field(name, ids, add_label, locked, empty_text, fixed=[], dialog_title="") %}
+  <div class="chip-field" data-name="{{ name }}">
+    <ul class="chips" data-empty="{{ empty_text }}">
+      {% for model_id in ids %}{{ chip(name, model_id, locked or model_id in fixed) }}{% endfor %}
+    </ul>
+    {% if locked %}
+    <span class="from-yaml">set in datasette.yaml</span>
+    {% else %}
+    <button type="button" class="choose-models" data-title="{{ dialog_title }}">{{ add_label }}</button>
+    {% if fixed %}<span class="from-yaml">grey ones are set in datasette.yaml</span>{% endif %}
+    {% endif %}
+  </div>
+{% endmacro %}
+
+{% macro summary(section, sentence=False) %}
+  <span class="summary" data-summary="{{ section.key }}"{% if sentence %} data-format="sentence"{% endif %}>
+  {% if section.error %}
+    <span class="problem">{{ section.error }}</span>
+  {% elif sentence %}
+    {% if not section.available %}
+      <span class="problem">With these settings no models are available, so plugins can't use them.</span>
+    {% else %}
+      With these settings plugins can use <span title="{{ section.available|join(', ') }}">{{ section.available|length }} model{% if section.available|length != 1 %}s{% endif %}</span>{% if section.current_default %}, and will use <strong>{{ section.current_default }}</strong> unless they pick a different one.{% else %}. <span class="problem">There is no default model, so plugins have to pick one themselves and some features may not work.</span>{% endif %}
+    {% endif %}
+  {% else %}
+    {% if section.current_default %}defaults to <strong>{{ section.current_default }}</strong>{% else %}<span class="problem">no default model</span>{% endif %}
+    &middot;
+    {% if section.available %}<span title="{{ section.available|join(', ') }}">{{ section.available|length }} model{% if section.available|length != 1 %}s{% endif %} enabled</span>{% else %}<span class="problem">no models enabled</span>{% endif %}
+  {% endif %}
+  </span>
+{% endmacro %}
+
+{% macro uses(section) %}
+  {%- if section.available -%}
+  {{ section.key }} can use {{ section.available|length }} model{% if section.available|length != 1 %}s{% endif %}:
+  {% if section.available|length > 12 %}<span title="{{ section.available|join(', ') }}">{{ section.available[:10]|join(", ") }} and {{ section.available|length - 10 }} more</span>{% else %}{{ section.available|join(", ") }}{% endif %}
+  {%- else -%}
+  <span class="problem">{{ section.key }} can't use any models</span>
+  {%- endif -%}
+{% endmacro %}
+
+{% block extra_head %}
+<style>
+.llm-config { max-width: 52rem; }
+.llm-config [hidden] { display: none !important; }
+.llm-config .page-intro { margin-bottom: 1.5rem; }
+.llm-config h2 { font-size: 1.2rem; margin: 2rem 0 0.4rem; }
+.llm-config .hint { font-size: 0.85rem; color: #555; margin: 0.2rem 0 0.8rem; }
+.llm-config .field { display: grid; grid-template-columns: 8.5rem 1fr; gap: 0.6rem 1rem; align-items: start; margin: 0.9rem 0; }
+.llm-config .field > .field-label { padding-top: 0.45rem; font-size: 0.9rem; color: #333; }
+.llm-config .modes { display: flex; flex-direction: column; gap: 0.35rem; padding-top: 0.4rem; }
+.llm-config .modes label { font-size: 0.95rem; }
+.llm-config input[type=radio], .llm-config input[type=checkbox] { accent-color: var(--accent, #1a56db); }
+
+.llm-config .chip-field { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.llm-config .chips { display: contents; list-style: none; }
+.llm-config .chips:empty::before { content: attr(data-empty); font-size: 0.85rem; color: #777; padding: 0.4rem 0.2rem 0.4rem 0; }
+.llm-config .chip { display: inline-flex; align-items: center; gap: 0.3rem; height: 2.125rem; box-sizing: border-box; padding: 0 0.3rem 0 0.7rem; border: 1px solid #bfccd9; border-radius: 999px; background: #eef6ff; font-size: 0.875rem; margin: 0; }
+.llm-config .chip:has(.chip-remove) { padding-right: 0.25rem; }
+.llm-config .chip:not(:has(.chip-remove)) { padding-right: 0.7rem; background: #f4f4f4; border-color: #ddd; }
+.llm-config .chip-flag { font-size: 0.72rem; color: #a33; }
+.llm-config .chip-remove { border: 0; background: none; cursor: pointer; font-size: 1.1rem; line-height: 1; width: 1.5rem; height: 1.5rem; border-radius: 50%; color: #456; padding: 0; }
+.llm-config .chip-remove:hover, .llm-config .chip-remove:focus-visible { background: #d8e6f5; outline: none; }
+.llm-config .from-yaml { font-size: 0.8rem; color: #666; }
+
+/* Selects match Datasette's table filter form (.select-wrapper select) */
+.llm-config select {
+    box-sizing: border-box;
+    height: 2.125rem;
+    max-width: 100%;
+    border: 1px solid #bfccd9;
+    border-radius: 5px;
+    appearance: none;
+    -webkit-appearance: none;
+    background: #fff url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23444' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 10px center / 10px 6px;
+    color: inherit;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.875rem;
+    line-height: 1.25;
+    padding: 7px 28px 7px 9px;
+}
+.llm-config select:focus { border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
+.llm-config button.choose-models { height: 2.125rem; box-sizing: border-box; border: 1px dashed #bfccd9; border-radius: 5px; background: #fff; color: #456; padding: 0 0.8rem; font-family: inherit; font-size: 0.875rem; cursor: pointer; }
+.llm-config button.choose-models:hover, .llm-config button.choose-models:focus-visible { border-color: var(--accent, #1a56db); color: var(--accent, #1a56db); outline: none; }
+
+/* The model picker dialog, built on Datasette's modal dialog */
+dialog.llm-model-picker { width: min(460px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 32px)); padding: 0; }
+dialog.llm-model-picker[open] { display: flex; flex-direction: column; height: min(640px, calc(100vh - 32px)); }
+dialog.llm-model-picker [hidden] { display: none !important; }
+dialog.llm-model-picker .picker-toolbar { display: flex; gap: 8px; align-items: center; padding: 10px 24px; border-bottom: 1px solid var(--rule, #ddd); flex-shrink: 0; }
+dialog.llm-model-picker .picker-filter { flex: 1; min-width: 0; height: 2rem; box-sizing: border-box; border: 1px solid #bfccd9; border-radius: 5px; padding: 0 9px; font-family: inherit; font-size: 0.875rem; }
+dialog.llm-model-picker .picker-filter:focus { border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
+dialog.llm-model-picker .picker-toolbar button { background: var(--accent-light, #e8effd); border: 1px solid var(--rule, #d8e6f5); border-radius: 4px; font-family: inherit; font-size: 0.75rem; color: var(--accent, #1a56db); cursor: pointer; padding: 3px 10px; white-space: nowrap; }
+dialog.llm-model-picker .picker-toolbar button:hover { background: var(--accent, #1a56db); color: #fff; }
+dialog.llm-model-picker .picker-list { flex: 1; min-height: 0; overflow: auto; padding: 0 0 12px; overscroll-behavior: contain; }
+dialog.llm-model-picker .picker-group-label { position: sticky; top: 0; background: #fff; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted, #6b6b6b); padding: 10px 24px 4px; }
+dialog.llm-model-picker .picker-row { display: flex; align-items: center; gap: 10px; padding: 5px 24px; cursor: pointer; font-size: 0.9rem; }
+dialog.llm-model-picker .picker-row:hover { background: var(--row-hover, #f3f8ff); }
+dialog.llm-model-picker .picker-row input { accent-color: var(--accent, #1a56db); margin: 0; }
+dialog.llm-model-picker .picker-row input:disabled + .picker-model { color: #888; }
+dialog.llm-model-picker .picker-note { margin-left: auto; font-size: 0.75rem; color: var(--muted, #6b6b6b); }
+dialog.llm-model-picker .picker-empty { padding: 16px 24px; color: var(--muted, #6b6b6b); font-size: 0.9rem; }
+/* Without Datasette's modal dialog (Datasette before 1.0a20 or so) */
+dialog.llm-picker-fallback { border: 0; border-radius: 10px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.15); }
+dialog.llm-picker-fallback::backdrop { background: rgba(0, 0, 0, 0.4); }
+dialog.llm-picker-fallback .modal-header { display: flex; gap: 12px; align-items: center; padding: 18px 24px 12px; border-bottom: 1px solid #ddd; }
+dialog.llm-picker-fallback .modal-title { font-weight: 600; }
+dialog.llm-picker-fallback .modal-meta { font-size: 0.75rem; color: #666; }
+dialog.llm-picker-fallback .modal-footer { display: flex; gap: 10px; align-items: center; justify-content: flex-end; padding: 12px 20px; border-top: 1px solid #ddd; }
+dialog.llm-picker-fallback .footer-info { flex: 1; font-size: 0.75rem; color: #666; }
+dialog.llm-picker-fallback .modal-btn { border: 1px solid #bfccd9; border-radius: 5px; padding: 8px 18px; background: #fff; font-family: inherit; cursor: pointer; }
+dialog.llm-picker-fallback .modal-btn-primary { background: #1a56db; border-color: #1a56db; color: #fff; }
+.llm-config select.default-model { min-width: 16rem; }
+
+.llm-config .summary { font-size: 0.85rem; color: #444; }
+.llm-config .problem { color: #a33; }
+.llm-config .everything-summary { margin: 0.2rem 0 0; padding: 0.6rem 0.8rem; background: #f6f9fc; border-radius: 5px; }
+
+.llm-config .purposes { border-top: 1px solid #ddd; }
+.llm-config details.purpose { border-bottom: 1px solid #ddd; }
+.llm-config details.purpose > summary { cursor: pointer; padding: 0.7rem 0.2rem; display: flex; flex-wrap: wrap; gap: 0.2rem 0.8rem; align-items: baseline; }
+.llm-config details.purpose > summary::marker { content: ""; }
+.llm-config details.purpose > summary::before { content: "\25B8"; color: #678; width: 0.8rem; }
+.llm-config details.purpose[open] > summary::before { content: "\25BE"; }
+.llm-config .purpose-name { font-weight: bold; }
+.llm-config .purpose-description { flex-basis: 100%; padding-left: 1rem; font-size: 0.85rem; color: #555; }
+.llm-config details.purpose > summary .summary { margin-left: auto; }
+.llm-config .purpose-body { padding: 0 0 0.6rem 1rem; }
+.llm-config .changed-badge { font-size: 0.72rem; color: #1a56db; border: 1px solid #c5d6f5; border-radius: 3px; padding: 0 0.3rem; }
+
+.llm-config .purpose-models-ui { display: flex; flex-direction: column; gap: 0.5rem; }
+.llm-config .purpose-row { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.llm-config .purpose-row-label { font-size: 0.8rem; color: #555; min-width: 6rem; }
+.llm-config .purpose-modes { display: flex; flex-direction: column; gap: 0.3rem; padding-top: 0.4rem; font-size: 0.95rem; }
+.llm-config .chip.chip-off { background: #fff; border-style: dashed; }
+.llm-config .chip.chip-off .chip-label { text-decoration: line-through; color: #888; }
+.llm-config select.purpose-add { color: #456; border-style: dashed; }
+.llm-config .purpose-uses { margin: 0.4rem 0 0; font-size: 0.85rem; color: #444; }
+.llm-config ol.history { list-style: none; padding: 0; margin: 0; border-top: 1px solid #ddd; }
+.llm-config ol.history > li { padding: 0.6rem 0.2rem; border-bottom: 1px solid #ddd; }
+.llm-config .history-meta { font-size: 0.8rem; color: #555; margin-bottom: 0.25rem; }
+.llm-config ul.history-changes { margin: 0; padding-left: 1.1rem; font-size: 0.9rem; }
+.llm-config ul.history-changes li { margin: 0.1rem 0; }
+.llm-config .history-pages { display: flex; gap: 1.2rem; align-items: center; margin-top: 0.8rem; font-size: 0.9rem; }
+.llm-config .warning { padding: 0.6em 0.9em; border-left: 4px solid #d9a400; background: #fff8e0; }
+.llm-config .preview-errors { color: #a33; font-size: 0.9rem; }
+.llm-config .actions { display: flex; gap: 1em; align-items: center; flex-wrap: wrap; margin-top: 1.5rem; }
+.llm-config .actions .note { font-size: 0.8rem; color: #666; }
+.llm-config .actions button { cursor: pointer; border: 1px solid #007bff; border-radius: .25rem; padding: .5em 0.8em; font-family: inherit; font-size: 0.9rem; line-height: 1; color: #007bff; background: #fff; }
+.llm-config .actions button[value=save] { color: #fff; background: linear-gradient(180deg, #007bff 0%, #4E79C7 100%); }
+@media (max-width: 600px) {
+  .llm-config .field { grid-template-columns: 1fr; }
+  .llm-config .field > .field-label { padding-top: 0; }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="llm-config">
+<h1>LLM models</h1>
+
+<p class="page-intro">Choose which models Datasette plugins can use.{% if yaml_locks_settings %} Settings marked "set in datasette.yaml" can only be changed in that file.{% endif %}</p>
+
+{% if internal_is_temporary %}
+<p class="warning">Changes made here are saved to Datasette's temporary internal database and will be lost when Datasette restarts.
+Start Datasette with <code>--internal internal.db</code> to keep them.</p>
+{% endif %}
+
+{% set e = everything %}
+{# Models chosen under "Only the models I choose", listed first in default menus #}
+{% set chosen = e.models %}
+<form action="{{ urls.path("/-/llm") }}" method="post" id="llm-config-form">
+<input type="hidden" name="csrftoken" value="{{ csrftoken() }}">
+<input type="hidden" name="version" value="{{ store.version }}">
+
+<h2>Available models</h2>
+
+{% if e.error %}
+<p class="problem">{{ e.error }}</p>
+{% else %}
+<div class="field">
+  <span class="field-label">Plugins can use</span>
+  <div>
+    {% if e.locked.models %}
+      <p class="modes">Only these models <span class="from-yaml">(set in datasette.yaml)</span></p>
+      {{ chip_field("models", e.models, "", True, "") }}
+    {% else %}
+    <div class="modes" role="radiogroup">
+      <label><input type="radio" name="mode" value="all"{% if not e.models %} checked{% endif %}> Every installed model{% if require_keys %} that has an API key{% endif %}</label>
+      <label><input type="radio" name="mode" value="only"{% if e.models %} checked{% endif %}> Only the models I choose</label>
+    </div>
+    <div class="mode-only" style="margin-top: 0.6rem">
+      {{ chip_field("models", e.models, "Choose models…", False, "No models chosen yet", [], "Models plugins can use") }}
+    </div>
+    {% endif %}
+  </div>
+
+  <span class="field-label mode-all">Except</span>
+  <div class="mode-all">
+    {{ chip_field("blocked_models", e.blocked, "Hide models…", False, "Nothing hidden", e.yaml_blocked, "Models to hide") }}
+  </div>
+
+  <span class="field-label"><label for="default-model">Default model</label></span>
+  <div>
+    {% if e.locked.default_model %}
+      <ul class="chips">{{ chip("", e.default_value, True) }}</ul> <span class="from-yaml">set in datasette.yaml</span>
+    {% else %}
+    <select name="default_model" id="default-model" class="default-model" data-first-chosen>
+      <option value="">LLM's default model</option>
+      <hr>
+      {{ model_options(e.default_value, chosen) }}
+    </select>
+    {% endif %}
+  </div>
+
+  <span class="field-label">API keys</span>
+  <div style="padding-top: 0.4rem">
+    {% if require_keys_locked %}
+      <span class="from-yaml">Models without an API key are {% if require_keys %}hidden{% else %}shown{% endif %} (set in datasette.yaml)</span>
+    {% else %}
+      <label><input type="checkbox" name="require_keys"{% if require_keys %} checked{% endif %}> Hide models that don't have an API key</label>
+    {% endif %}
+  </div>
+</div>
+<p class="everything-summary">{{ summary(e, True) }}</p>
+{% endif %}
+
+{% if purposes %}
+<h2>Purposes</h2>
+<p class="hint">Some plugins tell Datasette what they need a model for, such as writing SQL or extracting data. Each of those purposes is listed here. They use the settings above unless you change them, and a purpose can always use its own default model.</p>
+<div class="purposes">
+{% for p in purposes %}
+  {% set prefix = "purpose:" ~ p.key ~ ":" %}
+  <details class="purpose"{% if p.error %} open{% endif %}>
+    <summary>
+      <span class="purpose-name">{{ p.key }}</span>
+      {% if p.has_settings %}<span class="changed-badge">customized</span>{% endif %}
+      {{ summary(p) }}
+      {% if p.description %}<span class="purpose-description">{{ p.description }}</span>{% endif %}
+    </summary>
+    <div class="purpose-body">
+    {% if not p.error %}
+    <div class="field">
+      <span class="field-label">Default model</span>
+      <div>
+        {% if p.locked.model %}
+          <ul class="chips">{{ chip("", p.default_value, True) }}</ul> <span class="from-yaml">set in datasette.yaml</span>
+        {% else %}
+        <select name="{{ prefix }}model" class="default-model" aria-label="Default model for {{ p.key }}" data-first-chosen>
+          <option value="">Same as above</option>
+          <hr>
+          {{ model_options(p.default_value, chosen) }}
+        </select>
+        {% endif %}
+      </div>
+      <span class="field-label">Models</span>
+      {# The script below draws the controls for this from data-state. The
+         hidden inputs keep the current settings for a save without it. #}
+      <div class="purpose-models" data-purpose="{{ p.key }}"
+        data-state="{{ {"models": p.models, "blocked": p.blocked, "only": (p.models|length > 0 and not chosen)}|tojson|forceescape }}"
+        data-models-locked="{{ "1" if p.locked.models else "" }}"
+        data-yaml-blocked="{{ p.yaml_blocked|tojson|forceescape }}">
+        <div class="purpose-models-ui">
+          {% if p.models %}<p class="note">{% if chosen %}Also offers{% else %}Only offers{% endif %}: {{ p.models|join(", ") }}</p>{% endif %}
+          {% if p.blocked %}<p class="note">Hides: {{ p.blocked|join(", ") }}</p>{% endif %}
+        </div>
+        <div class="purpose-models-inputs">
+          {% if not p.locked.models %}
+            {% for model_id in p.models %}<input type="hidden" name="{{ prefix }}models" value="{{ model_id }}">{% endfor %}
+            {% if p.models and not chosen %}<input type="hidden" name="{{ prefix }}mode" value="only">{% endif %}
+          {% endif %}
+          {% for model_id in p.blocked if model_id not in p.yaml_blocked %}<input type="hidden" name="{{ prefix }}blocked_models" value="{{ model_id }}">{% endfor %}
+        </div>
+      </div>
+      <span class="field-label">Result</span>
+      <p class="purpose-uses" data-available="{{ p.key }}">{{ uses(p) }}</p>
+    </div>
+    {% endif %}
+    </div>
+  </details>
+{% endfor %}
+</div>
+{% endif %}
+
+<p class="preview-errors" role="alert"></p>
+
+<div class="actions">
+  <button type="submit" name="action" value="save">Save</button>
+  {% if store.config %}
+  <button type="submit" name="action" value="reset">Clear settings made here</button>
+  {% endif %}
+  {% if store.version %}<span class="note">Last changed {{ store.updated_at }}{% if store.updated_by %} by {{ store.updated_by }}{% endif %}</span>{% endif %}
+</div>
+</form>
+
+<h2 id="history">Change history</h2>
+{% if not history.entries %}
+<p class="hint">Nothing has been changed on this page yet.</p>
+{% else %}
+<p class="hint">Every save on this page, newest first.{% if internal_is_temporary %} This history is lost when Datasette restarts.{% endif %}</p>
+<ol class="history">
+  {% for entry in history.entries %}
+  <li>
+    <div class="history-meta">
+      <time datetime="{{ entry.updated_at }}">{{ entry.updated_at|replace("T", " ")|replace("Z", " UTC") }}</time>
+      {% if entry.updated_by %}&middot; {{ entry.updated_by }}{% endif %}
+    </div>
+    <ul class="history-changes">
+      {% for change in entry.changes %}<li>{{ change }}</li>{% endfor %}
+    </ul>
+  </li>
+  {% endfor %}
+</ol>
+{% if history.pages > 1 %}
+<nav class="history-pages" aria-label="Change history pages">
+  {% if history.page > 1 %}<a href="{{ urls.path("/-/llm") }}{% if history.page > 2 %}?history={{ history.page - 1 }}{% endif %}#history">&larr; Newer</a>{% endif %}
+  <span>Page {{ history.page }} of {{ history.pages }}</span>
+  {% if history.page < history.pages %}<a href="{{ urls.path("/-/llm") }}?history={{ history.page + 1 }}#history">Older &rarr;</a>{% endif %}
+</nav>
+{% endif %}
+{% endif %}
+</div>
+
+<select id="llm-model-catalog" hidden style="display: none" aria-hidden="true" tabindex="-1">{{ model_options() }}</select>
+
+<template id="llm-chip-template">
+  <li class="chip" data-model="">
+    <span class="chip-label"></span>
+    <input type="hidden" name="" value="">
+    <button type="button" class="chip-remove" aria-label="">&times;</button>
+  </li>
+</template>
+
+<script>
+(function () {
+  var form = document.getElementById("llm-config-form");
+  if (!form) return;
+  var template = document.getElementById("llm-chip-template");
+
+  function addChip(field, modelId) {
+    var chip = template.content.firstElementChild.cloneNode(true);
+    chip.dataset.model = modelId;
+    chip.querySelector(".chip-label").textContent = modelId;
+    var input = chip.querySelector("input");
+    input.name = field.dataset.name;
+    input.value = modelId;
+    chip.querySelector(".chip-remove").setAttribute("aria-label", "Remove " + modelId);
+    var flagText = catalogFlag(modelId);
+    if (flagText) {
+      var flag = document.createElement("span");
+      flag.className = "chip-flag";
+      flag.textContent = flagText;
+      chip.insertBefore(flag, input);
+    }
+    field.querySelector(".chips").appendChild(chip);
+  }
+
+  var catalog = document.getElementById("llm-model-catalog");
+
+  function chosenModels() {
+    // Only the "Only the models I choose" list counts, including one
+    // set in datasette.yaml, which has no radio buttons
+    var only = form.querySelector("input[name=mode][value=only]");
+    if (only && !only.checked) return [];
+    var field = form.querySelector('.chip-field[data-name="models"]');
+    if (!field) return [];
+    return Array.prototype.map.call(field.querySelectorAll(".chip"), function (chip) {
+      return chip.dataset.model;
+    });
+  }
+
+  function rebuildDefaultMenus() {
+    // Chosen models first, then a line, then every other model by provider
+    var chosen = chosenModels();
+    form.querySelectorAll("select[data-first-chosen]").forEach(function (select) {
+      var value = select.value;
+      var placeholder = select.options[0];
+      select.textContent = "";
+      select.appendChild(placeholder);
+      select.appendChild(document.createElement("hr"));
+      chosen.forEach(function (modelId) {
+        var option = Array.prototype.find.call(catalog.options, function (o) {
+          return o.value === modelId;
+        });
+        if (option) select.appendChild(option.cloneNode(true));
+      });
+      if (chosen.length) select.appendChild(document.createElement("hr"));
+      catalog.querySelectorAll("optgroup").forEach(function (group) {
+        var copy = group.cloneNode(true);
+        copy.querySelectorAll("option").forEach(function (option) {
+          if (chosen.indexOf(option.value) !== -1) option.remove();
+        });
+        if (copy.children.length) select.appendChild(copy);
+      });
+      select.value = value;
+    });
+  }
+
+  function catalogFlag(modelId) {
+    var option = Array.prototype.find.call(catalog.options, function (o) {
+      return o.value === modelId;
+    });
+    return option ? option.dataset.flag : "not installed";
+  }
+
+  function makeChip(modelId, button) {
+    // button: {text, label, key, onClick, off} or null for a fixed chip
+    var chip = document.createElement("li");
+    chip.className = "chip" + (button && button.off ? " chip-off" : "");
+    var label = document.createElement("span");
+    label.className = "chip-label";
+    label.textContent = modelId;
+    chip.appendChild(label);
+    var flag = catalogFlag(modelId);
+    if (flag) {
+      var flagEl = document.createElement("span");
+      flagEl.className = "chip-flag";
+      flagEl.textContent = flag;
+      chip.appendChild(flagEl);
+    }
+    if (!button || !button.onClick) chip.title = "Set in datasette.yaml";
+    if (button && button.onClick) {
+      var el = document.createElement("button");
+      el.type = "button";
+      el.className = "chip-remove";
+      el.textContent = button.text;
+      el.setAttribute("aria-label", button.label);
+      el.dataset.key = button.key;
+      el.addEventListener("click", button.onClick);
+      chip.appendChild(el);
+    }
+    return chip;
+  }
+
+  var pickerCount = 0;
+
+  // A dialog for choosing several models at once. It uses Datasette's own
+  // modal dialog where this version of Datasette has one.
+  //   title: the dialog's title
+  //   selected: the model IDs currently in the list
+  //   locked: {modelId: reason} for models shown checked that can't change
+  //   onApply(list): called with the new list, in a stable order
+  //   keepFocus: false when onApply will move focus itself
+  function openModelPicker(options) {
+    var locked = options.locked || {};
+    var checked = new Set(options.selected.filter(function (m) { return !locked[m]; }));
+    var titleId = "llm-model-picker-title-" + (++pickerCount);
+    var modal = window.DatasetteModal && window.DatasetteModal.create ? window.DatasetteModal.create() : null;
+    var dialog = modal ? modal.dialog : document.createElement("dialog");
+    dialog.classList.add("llm-model-picker");
+    if (!modal) dialog.classList.add("llm-picker-fallback");
+    dialog.setAttribute("aria-labelledby", titleId);
+    dialog.innerHTML =
+      '<div class="modal-header"><span class="modal-title"></span><span class="modal-meta"></span></div>' +
+      '<div class="picker-toolbar">' +
+      '<input type="search" class="picker-filter" placeholder="Filter models" aria-label="Filter models" autocomplete="off">' +
+      '<button type="button" class="picker-select">Select all</button>' +
+      '<button type="button" class="picker-clear">Clear all</button>' +
+      "</div>" +
+      '<div class="modal-body picker-list"><p class="picker-empty" hidden>No models match</p></div>' +
+      '<div class="modal-footer"><span class="footer-info">Nothing is saved until you click Save</span>' +
+      '<button type="button" class="modal-btn modal-btn-ghost picker-cancel">Cancel</button>' +
+      '<button type="button" class="modal-btn modal-btn-primary picker-apply">Apply</button></div>';
+    var title = dialog.querySelector(".modal-title");
+    title.id = titleId;
+    title.textContent = options.title;
+    var meta = dialog.querySelector(".modal-meta");
+    var list = dialog.querySelector(".picker-list");
+    var empty = dialog.querySelector(".picker-empty");
+    var filter = dialog.querySelector(".picker-filter");
+    var rows = [];
+
+    function updateMeta() {
+      meta.textContent = checked.size + " selected";
+    }
+
+    catalog.querySelectorAll("optgroup").forEach(function (group) {
+      var section = document.createElement("div");
+      section.className = "picker-group";
+      section.setAttribute("role", "group");
+      var heading = document.createElement("div");
+      heading.className = "picker-group-label";
+      heading.textContent = group.label;
+      section.setAttribute("aria-label", group.label);
+      section.appendChild(heading);
+      group.querySelectorAll("option").forEach(function (option) {
+        var modelId = option.value;
+        var row = document.createElement("label");
+        row.className = "picker-row";
+        var box = document.createElement("input");
+        box.type = "checkbox";
+        box.value = modelId;
+        box.checked = checked.has(modelId) || !!locked[modelId];
+        box.disabled = !!locked[modelId];
+        box.addEventListener("change", function () {
+          if (box.checked) checked.add(modelId);
+          else checked.delete(modelId);
+          updateMeta();
+        });
+        var name = document.createElement("span");
+        name.className = "picker-model";
+        name.textContent = modelId;
+        row.appendChild(box);
+        row.appendChild(name);
+        var noteText = locked[modelId] ||
+          (option.dataset.flag === "no key" ? "no API key" : option.dataset.flag);
+        if (noteText) {
+          var note = document.createElement("span");
+          note.className = "picker-note";
+          note.textContent = noteText;
+          row.appendChild(note);
+        }
+        section.appendChild(row);
+        rows.push({ id: modelId, row: row, box: box, section: section });
+      });
+      list.insertBefore(section, empty);
+    });
+
+    filter.addEventListener("input", function () {
+      var query = filter.value.trim().toLowerCase();
+      var shown = 0;
+      rows.forEach(function (item) {
+        item.row.hidden = !!query && item.id.toLowerCase().indexOf(query) === -1;
+        if (!item.row.hidden) shown += 1;
+      });
+      list.querySelectorAll(".picker-group").forEach(function (section) {
+        section.hidden = !section.querySelector(".picker-row:not([hidden])");
+      });
+      empty.hidden = shown > 0;
+      // While filtering, these only act on the models that match
+      dialog.querySelector(".picker-select").textContent = query ? "Select shown" : "Select all";
+      dialog.querySelector(".picker-clear").textContent = query ? "Clear shown" : "Clear all";
+    });
+    filter.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") event.preventDefault();
+    });
+
+    function setShown(value) {
+      rows.forEach(function (item) {
+        if (item.row.hidden || item.box.disabled) return;
+        item.box.checked = value;
+        if (value) checked.add(item.id);
+        else checked.delete(item.id);
+      });
+      updateMeta();
+    }
+    dialog.querySelector(".picker-select").addEventListener("click", function () { setShown(true); });
+    dialog.querySelector(".picker-clear").addEventListener("click", function () { setShown(false); });
+
+    function close(restoreFocus) {
+      if (modal) modal.close({ restoreFocus: restoreFocus });
+      else dialog.close();
+    }
+    dialog.querySelector(".picker-cancel").addEventListener("click", function () {
+      if (modal) modal.requestClose("cancel");
+      else dialog.close();
+    });
+    dialog.querySelector(".picker-apply").addEventListener("click", function () {
+      // Keep the existing order, then add new ones in the order listed
+      var result = options.selected.filter(function (m) { return checked.has(m); });
+      rows.forEach(function (item) {
+        if (checked.has(item.id) && result.indexOf(item.id) === -1) result.push(item.id);
+      });
+      close(options.keepFocus !== false);
+      options.onApply(result);
+    });
+    dialog.addEventListener("close", function () {
+      // After Datasette's own close handling has returned focus
+      setTimeout(function () { (modal || dialog).remove(); }, 0);
+    });
+
+    document.body.appendChild(modal || dialog);
+    updateMeta();
+    if (modal) {
+      modal.show({ initialFocus: filter });
+    } else {
+      dialog.showModal();
+      filter.focus();
+    }
+  }
+
+  function makeChooseButton(label, key, onClick) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "choose-models";
+    button.textContent = label;
+    button.dataset.key = key;
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  function makeRow(ui, labelText) {
+    var row = document.createElement("div");
+    row.className = "purpose-row";
+    if (labelText) {
+      var label = document.createElement("span");
+      label.className = "purpose-row-label";
+      label.textContent = labelText;
+      row.appendChild(label);
+    }
+    ui.appendChild(row);
+    return row;
+  }
+
+  function fromYaml(row) {
+    var note = document.createElement("span");
+    note.className = "from-yaml";
+    note.textContent = "set in datasette.yaml";
+    row.appendChild(note);
+  }
+
+  function yamlNote(row) {
+    var note = document.createElement("span");
+    note.className = "from-yaml";
+    note.textContent = "grey ones are set in datasette.yaml";
+    row.appendChild(note);
+  }
+
+  function without(list, item) {
+    return list.filter(function (x) { return x !== item; });
+  }
+
+  var purposeStates = new Map();
+
+  function renderPurpose(container, focusAfter) {
+    var state = purposeStates.get(container);
+    var name = container.dataset.purpose;
+    var modelsLocked = !!container.dataset.modelsLocked;
+    // Models hidden by datasette.yaml: shown, but can't be un-hidden here
+    var yamlBlocked = JSON.parse(container.dataset.yamlBlocked || "[]");
+    function isYaml(modelId) { return yamlBlocked.indexOf(modelId) !== -1; }
+    var inherited = chosenModels();
+    var globalOnly = inherited.length > 0;
+    var ui = container.querySelector(".purpose-models-ui");
+    var active = document.activeElement;
+    var focusKey = focusAfter || (active && ui.contains(active) ? active.dataset.key : null);
+    ui.textContent = "";
+
+    function update(change, focusAfter) {
+      change();
+      renderPurpose(container, focusAfter);
+      preview();
+    }
+
+    function chooseExtras(title) {
+      var locked = {};
+      inherited.forEach(function (m) { locked[m] = "offered from above"; });
+      openModelPicker({
+        title: title,
+        selected: state.models,
+        locked: locked,
+        keepFocus: false,
+        onApply: function (list) {
+          update(function () { state.models = list; }, "pick-extra");
+        },
+      });
+    }
+
+    function chooseHidden() {
+      var locked = {};
+      yamlBlocked.forEach(function (m) { locked[m] = "set in datasette.yaml"; });
+      openModelPicker({
+        title: "Models to hide for " + name,
+        selected: state.blocked,
+        locked: locked,
+        keepFocus: false,
+        onApply: function (list) {
+          update(function () { state.blocked = yamlBlocked.concat(list); }, "pick-hidden");
+        },
+      });
+    }
+
+    function extrasRow(labelText, emptyText) {
+      var row = makeRow(ui, labelText);
+      state.models.forEach(function (modelId) {
+        row.appendChild(makeChip(modelId, modelsLocked ? null : {
+          text: "×", label: "Stop offering " + modelId + " for " + name, key: "extra:" + modelId,
+          onClick: function () { update(function () { state.models = without(state.models, modelId); }); },
+        }));
+      });
+      if (modelsLocked) {
+        fromYaml(row);
+      } else {
+        row.appendChild(makeChooseButton("Choose models\u2026", "pick-extra", function () {
+          chooseExtras(globalOnly ? "Models to also offer for " + name : "Models " + name + " can use");
+        }));
+      }
+    }
+
+    function hiddenRow(labelText, models, withButton) {
+      var row = makeRow(ui, labelText);
+      models.forEach(function (modelId) {
+        row.appendChild(makeChip(modelId, isYaml(modelId) ? null : {
+          text: "×", label: "Stop hiding " + modelId + " for " + name, key: "hidden:" + modelId,
+          onClick: function () { update(function () { state.blocked = without(state.blocked, modelId); }); },
+        }));
+      });
+      if (withButton) row.appendChild(makeChooseButton("Hide models\u2026", "pick-hidden", chooseHidden));
+      if (models.some(isYaml)) yamlNote(row);
+    }
+
+    if (globalOnly) {
+      // The models chosen above, each of which can be switched off here
+      var above = makeRow(ui, "From above");
+      inherited.forEach(function (modelId) {
+        var hidden = state.blocked.indexOf(modelId) !== -1;
+        above.appendChild(makeChip(modelId, hidden && isYaml(modelId) ? { off: true } : {
+          off: hidden,
+          text: hidden ? "↺" : "×",
+          label: (hidden ? "Offer " : "Don't offer ") + modelId + " for " + name,
+          key: "inherit:" + modelId,
+          onClick: function () {
+            update(function () {
+              state.blocked = hidden ? without(state.blocked, modelId) : state.blocked.concat([modelId]);
+            });
+          },
+        }));
+      });
+      above.appendChild(makeChooseButton("Hide models\u2026", "pick-hidden", chooseHidden));
+      if (inherited.some(function (m) { return isYaml(m) && state.blocked.indexOf(m) !== -1; })) {
+        yamlNote(above);
+      }
+      extrasRow("Also offer");
+      var otherHidden = state.blocked.filter(function (m) { return inherited.indexOf(m) === -1; });
+      if (otherHidden.length) hiddenRow("Also hide", otherHidden, false);
+    } else {
+      // Every model is available above: restricting a purpose is a choice
+      if (modelsLocked) {
+        if (state.models.length) extrasRow("Only these");
+      } else {
+        var modes = document.createElement("div");
+        modes.className = "purpose-modes";
+        modes.setAttribute("role", "radiogroup");
+        [["every", "Every model available above"], ["only", "Only these models"]].forEach(function (pair) {
+          var label = document.createElement("label");
+          var radio = document.createElement("input");
+          radio.type = "radio";
+          radio.name = "purpose-mode-control:" + name;
+          radio.checked = (pair[0] === "only") === state.only;
+          radio.dataset.key = "mode-" + pair[0];
+          radio.addEventListener("change", function () {
+            update(function () { state.only = pair[0] === "only"; });
+          });
+          label.appendChild(radio);
+          label.appendChild(document.createTextNode(" " + pair[1]));
+          modes.appendChild(label);
+        });
+        ui.appendChild(modes);
+        if (state.only) extrasRow("");
+      }
+      hiddenRow("Except", state.blocked, true);
+    }
+
+    // The fields that are saved
+    var inputs = container.querySelector(".purpose-models-inputs");
+    inputs.textContent = "";
+    function addInput(field, value) {
+      var input = document.createElement("input");
+      input.type = "hidden";
+      input.name = "purpose:" + name + ":" + field;
+      input.value = value;
+      inputs.appendChild(input);
+    }
+    if (!modelsLocked && (globalOnly || state.only)) {
+      state.models.forEach(function (modelId) { addInput("models", modelId); });
+      if (!globalOnly) addInput("mode", "only");
+    }
+    state.blocked.forEach(function (modelId) {
+      if (!isYaml(modelId)) addInput("blocked_models", modelId);
+    });
+
+    if (focusKey) {
+      var target = ui.querySelector('[data-key="' + CSS.escape(focusKey) + '"]') ||
+        ui.querySelector("button.choose-models");
+      if (target) target.focus();
+    }
+  }
+
+  function renderPurposes() {
+    purposeStates.forEach(function (state, container) { renderPurpose(container); });
+  }
+
+  function renderUses(key, data) {
+    var n = data.available.length;
+    if (!n) return '<span class="problem">' + escapeHtml(key) + " can't use any models</span>";
+    var list = data.available.join(", ");
+    var text = n > 12
+      ? '<span title="' + escapeHtml(list) + '">' + escapeHtml(data.available.slice(0, 10).join(", ")) + " and " + (n - 10) + " more</span>"
+      : escapeHtml(list);
+    return escapeHtml(key) + " can use " + n + " model" + (n === 1 ? "" : "s") + ": " + text;
+  }
+
+  function applyMode() {
+    var only = form.querySelector('input[name=mode][value=only]');
+    var isOnly = only && only.checked;
+    form.querySelectorAll(".mode-only").forEach(function (el) { el.hidden = !isOnly; });
+    // An allowlist set in datasette.yaml still lets models be hidden
+    var allowlistHere = !!only;
+    form.querySelectorAll(".mode-all").forEach(function (el) { el.hidden = allowlistHere && isOnly; });
+  }
+
+  function escapeHtml(text) {
+    var div = document.createElement("div");
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
+  function renderSentence(data) {
+    var n = data.available.length;
+    if (!n) {
+      return '<span class="problem">With these settings no models are available, so plugins can\'t use them.</span>';
+    }
+    var html = 'With these settings plugins can use <span title="' + escapeHtml(data.available.join(", ")) + '">' +
+      n + " model" + (n === 1 ? "" : "s") + "</span>";
+    return html + (data["default"]
+      ? ", and will use <strong>" + escapeHtml(data["default"]) + "</strong> unless they pick a different one."
+      : '. <span class="problem">There is no default model, so plugins have to pick one themselves and some features may not work.</span>');
+  }
+
+  function renderSummary(data, format) {
+    if (data.error) return '<span class="problem">' + escapeHtml(data.error) + "</span>";
+    if (format === "sentence") return renderSentence(data);
+    var html = data["default"]
+      ? "defaults to <strong>" + escapeHtml(data["default"]) + "</strong>"
+      : '<span class="problem">no default model</span>';
+    html += " &middot; ";
+    var n = data.available.length;
+    html += n
+      ? '<span title="' + escapeHtml(data.available.join(", ")) + '">' + n + " model" + (n === 1 ? "" : "s") + " enabled</span>"
+      : '<span class="problem">no models enabled</span>';
+    return html;
+  }
+
+  var timer = null;
+  var latest = 0;
+  function preview() {
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      var body = new URLSearchParams(new FormData(form));
+      body.set("action", "preview");
+      var request = ++latest;
+      // Not form.action: the buttons named "action" shadow that property
+      fetch(form.getAttribute("action"), {
+        method: "POST",
+        body: body,
+        credentials: "same-origin",
+        headers: { "Accept": "application/json" },
+      })
+        .then(function (response) { return response.json(); })
+        .then(function (data) {
+          if (request !== latest) return;
+          Object.keys(data.sections).forEach(function (key) {
+            form.querySelectorAll(".summary").forEach(function (el) {
+              if (el.dataset.summary === key) el.innerHTML = renderSummary(data.sections[key], el.dataset.format);
+            });
+            form.querySelectorAll(".purpose-uses").forEach(function (el) {
+              if (el.dataset.available === key && !data.sections[key].error) {
+                el.innerHTML = renderUses(key, data.sections[key]);
+              }
+            });
+          });
+          form.querySelector(".preview-errors").textContent = data.errors.join(" ");
+        })
+        .catch(function () {
+          form.querySelector(".preview-errors").textContent =
+            "Could not check these settings. They will still be checked when you save.";
+        });
+    }, 150);
+  }
+
+  form.addEventListener("change", function (event) {
+    var target = event.target;
+    if (target.name === "mode") applyMode();
+    if (!target.matches("select[data-first-chosen]")) rebuildDefaultMenus();
+    if (!target.closest(".purpose-models")) renderPurposes();
+    preview();
+  });
+
+  function globalListChanged() {
+    rebuildDefaultMenus();
+    renderPurposes();
+    preview();
+  }
+
+  form.addEventListener("click", function (event) {
+    var choose = event.target.closest(".chip-field > button.choose-models");
+    if (choose) {
+      var chooseField = choose.closest(".chip-field");
+      var removable = [];
+      var locked = {};
+      chooseField.querySelectorAll(".chip").forEach(function (chip) {
+        if (chip.querySelector("input")) removable.push(chip.dataset.model);
+        else locked[chip.dataset.model] = "set in datasette.yaml";
+      });
+      openModelPicker({
+        title: choose.dataset.title,
+        selected: removable,
+        locked: locked,
+        onApply: function (list) {
+          chooseField.querySelectorAll(".chip").forEach(function (chip) {
+            if (chip.querySelector("input")) chip.remove();
+          });
+          list.forEach(function (modelId) { addChip(chooseField, modelId); });
+          globalListChanged();
+        },
+      });
+      return;
+    }
+    var button = event.target.closest(".chip-remove");
+    if (!button) return;
+    var field = button.closest(".chip-field");
+    // Purpose chips handle their own clicks
+    if (!field) return;
+    var chip = button.closest(".chip");
+    var next = chip.nextElementSibling || chip.previousElementSibling;
+    chip.remove();
+    // Keep keyboard focus nearby
+    var focusTarget = (next && next.querySelector(".chip-remove")) || field.querySelector("button.choose-models");
+    if (focusTarget) focusTarget.focus();
+    globalListChanged();
+  });
+
+  form.querySelectorAll(".purpose-models").forEach(function (container) {
+    purposeStates.set(container, JSON.parse(container.dataset.state));
+  });
+  applyMode();
+  renderPurposes();
+})();
+</script>
+{% endblock %}

@@ -7,9 +7,10 @@ import llm as llm_library
 from llm.parts import TextPart
 from datasette import hookimpl
 from datasette.plugins import pm
+from datasette.permissions import Action
 from datasette_secrets import Secret, get_secret
 
-from . import hookspecs
+from . import hookspecs, web_config
 from .telemetry import prompt_span, usage_recorder
 from .model_refs import ModelConfigurationError, ModelReference
 from .model_lookup import (
@@ -124,7 +125,7 @@ def register_secrets(datasette):
             )
 
     # Also register any custom key names from model-ref dicts in config
-    config = datasette.plugin_config("datasette-llm") or {}
+    config = web_config.effective_config(datasette)
     for ref in _iter_model_refs(config):
         try:
             key_name = ModelReference.parse(ref).key
@@ -150,8 +151,45 @@ def llm_filter_models(datasette, models, purpose):
     if active is not None and active[0] is datasette and active[1].purpose == purpose:
         lookup = active[1]
     else:
-        lookup = ModelLookup(datasette.plugin_config("datasette-llm") or {}, purpose)
+        lookup = ModelLookup(web_config.effective_config(datasette), purpose)
     return lookup.filter_config(models)
+
+
+MANAGE_ACTION = "manage-llm-models"
+
+
+@hookimpl
+def register_actions(datasette):
+    return [
+        Action(
+            name=MANAGE_ACTION,
+            description="Choose the LLM models available to Datasette and its plugins",
+        )
+    ]
+
+
+@hookimpl
+def startup(datasette):
+    async def inner():
+        await web_config.create_table(datasette)
+
+    return inner
+
+
+@hookimpl
+def register_routes():
+    from .views import llm_config_view
+
+    return [(r"^/-/llm$", llm_config_view)]
+
+
+@hookimpl
+def menu_links(datasette, actor):
+    async def inner():
+        if await datasette.allowed(action=MANAGE_ACTION, actor=actor):
+            return [{"href": datasette.urls.path("/-/llm"), "label": "LLM models"}]
+
+    return inner
 
 
 @dataclass
@@ -532,7 +570,7 @@ class LLM:
 
     def _get_config(self) -> dict:
         """Get plugin configuration."""
-        return self._datasette.plugin_config("datasette-llm") or {}
+        return web_config.effective_config(self._datasette)
 
     def _get_purpose_key_for_model(self, model_id, purpose):
         return ModelLookup(self._get_config(), purpose).setting(model_id, "key")
@@ -699,6 +737,7 @@ class LLM:
         if inline_ref and inline_ref.key:
             key_names = getattr(self._datasette, "_llm_inline_key_names", set())
             self._datasette._llm_inline_key_names = key_names | {inline_ref.key}
+        await web_config.stored(self._datasette).refresh(self._datasette)
         lookup = ModelLookup(self._get_config(), purpose, inline_ref)
         resolved_model_id = await self._resolve_model_id(
             inline_ref.model if inline_ref else model_id, purpose, actor, _lookup=lookup
@@ -762,6 +801,7 @@ class LLM:
         Returns:
             List of available model objects
         """
+        await web_config.stored(self._datasette).refresh(self._datasette)
         lookup = ModelLookup(self._get_config(), purpose)
         return await self._available_models(lookup, actor, purpose)
 
