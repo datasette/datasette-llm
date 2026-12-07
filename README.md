@@ -13,8 +13,6 @@ This plugin provides a standard interface for Datasette plugins to use LLM model
 - **API key management**: Integration with [datasette-secrets](https://github.com/datasette/datasette-secrets) for secure key storage
 - **Hooks for extensibility**: Track usage, enforce policies, implement accounting
 
-See the [unreleased changes and compatibility notes](CHANGELOG.md#unreleased) before upgrading.
-
 ## Installation
 
 Install this plugin in the same environment as Datasette:
